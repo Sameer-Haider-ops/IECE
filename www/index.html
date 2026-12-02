@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room Monitor</title>
+<style>
+:root {
+  --bg: #F3F5F4; --card: #FFFFFF; --ink: #18222B; --muted: #5C6B73; --line: #DCE3E0;
+  --grid: #E9EEEC; --accent: #0B6E5F; --accent-ink: #FFFFFF; --accent-soft: #E3F1EE;
+  --free: #1E9E4A; --busy: #D23A2E; --held: #C8741A; --field: #F7F9F8;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1316; --card: #151C20; --ink: #DCE4E8; --muted: #8E9DA5; --line: #27333A;
+    --grid: #1E282D; --accent: #4CC7AE; --accent-ink: #062A23; --accent-soft: #15302B;
+    --free: #4CD07A; --busy: #F0675B; --held: #EFA24E; --field: #11171A; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--font); }
+main { max-width: 560px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 15px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.live { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.dot.on { background: var(--free); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 16px; min-width: 0; }
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
+
+/* room */
+.room { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
+.count { font-size: 64px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; min-width: 1.2ch; text-align: center; }
+.count small { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin-top: 6px; }
+.state { font-size: 24px; font-weight: 700; line-height: 1.1; display: flex; align-items: center; gap: 8px; }
+.state svg { width: 22px; height: 22px; flex: none; }
+.state.occ { color: var(--accent); } .state.empty { color: var(--muted); }
+.sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+.bar { height: 6px; border-radius: 99px; background: var(--field); border: 1px solid var(--line); overflow: hidden; margin-top: 10px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--held); border-radius: 99px; transition: width .4s; }
+.fix { display: flex; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); align-items: center; }
+.fix label { font-size: 13px; color: var(--muted); flex: 1; }
+.fix input { width: 72px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 10px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--ink); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.msg { font-size: 13px; margin: 8px 0 0; min-height: 1em; } .msg:empty { display: none; }
+.msg.err { color: var(--busy); } .msg.ok { color: var(--free); }
+
+/* current */
+.hero { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.hero b { font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
+.hero span { color: var(--muted); font-size: 15px; }
+.chart { position: relative; margin-top: 14px; touch-action: pan-y; }
+.chart svg { display: block; width: 100%; height: 170px; overflow: visible; }
+.chart text { fill: var(--muted); font: 11px var(--mono); }
+.tip { position: absolute; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; transform: translate(-50%, -110%); }
+.tip b { font-variant-numeric: tabular-nums; }
+.tip small { display: block; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+details { margin-top: 12px; font-size: 14px; }
+summary { cursor: pointer; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 4px 0; border-top: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; }
+td:last-child, th:last-child { text-align: right; }
+.wait { padding: 26px 0; text-align: center; color: var(--muted); }
+
+/* alerts */
+.alert { display: flex; gap: 10px; align-items: flex-start; background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--held); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; font-size: 14px; }
+.alert svg { width: 18px; height: 18px; flex: none; color: var(--held); margin-top: 1px; }
+.alert p { margin: 0; flex: 1; min-width: 0; }
+.alert small { display: block; color: var(--muted); margin-top: 2px; }
+.alert button { font-size: 18px; line-height: 1; border: 0; color: var(--muted); padding: 0 2px; }
+footer { text-align: center; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Room Monitor</h1>
+    <div class="live"><span class="dot" id="dot"></span><span id="live">Connecting…</span></div>
+  </header>
+
+  <div id="alerts" role="status" aria-live="assertive"></div>
+
+  <section class="card" aria-labelledby="roomH">
+    <h2 id="roomH">Room</h2>
+    <div class="room">
+      <div class="count"><span id="people">–</span><small>inside</small></div>
+      <div>
+        <div class="state empty" id="state">–</div>
+        <div class="sub" id="entered">&nbsp;</div>
+        <div class="sub" id="emptyFor" hidden></div>
+        <div class="bar" id="emptyBar" hidden><i id="emptyFill"></i></div>
+      </div>
+    </div>
+    <form class="fix" id="fix">
+      <label for="fixN">Count wrong? Set it to</label>
+      <input id="fixN" type="number" min="0" max="999" inputmode="numeric" required>
+      <button type="submit">Set</button>
+    </form>
+    <p class="msg" id="fixMsg"></p>
+  </section>
+
+  <section class="card" aria-labelledby="curH">
+    <h2 id="curH">Current</h2>
+    <div id="curWait" class="wait">Calibrating… keep the load off</div>
+    <div id="curBody" hidden>
+      <div class="hero"><b id="ma">–</b><span id="volts"></span></div>
+      <div class="chart" id="chart">
+        <svg id="svg" role="img" aria-label="Current over the last 2 minutes"></svg>
+        <div class="tip" id="tip" hidden></div>
+      </div>
+      <details>
+        <summary>Show as table</summary>
+        <table><thead><tr><th>Time</th><th>Current (mA)</th></tr></thead><tbody id="rows"></tbody></table>
+      </details>
+    </div>
+  </section>
+
+  <footer id="foot">&nbsp;</footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var last = null, dismissed = {}, failCount = 0;
+  var ICON_ALERT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5M12 18v.5"/></svg>';
+  var ICON_PERSON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>';
+  var ICON_EMPTY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M15 12h.5"/></svg>';
+
+  function hhmmss(t) { return new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+  function fmtMa(v) { return v >= 1000 ? (v / 1000).toFixed(2) + " A" : v.toFixed(1) + " mA"; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  function api(path, body) {
+    var opts = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+    return fetch("/api/" + path, opts).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok || !j.ok) throw new Error(j.error || "Error"); return j; });
+    });
+  }
+
+  // ---------- room ----------
+  function renderRoom(s) {
+    $("people").textContent = s.people;
+    var st = $("state");
+    if (s.people > 0) { st.className = "state occ"; st.innerHTML = ICON_PERSON + "Occupied"; }
+    else { st.className = "state empty"; st.innerHTML = ICON_EMPTY + "Empty"; }
+    $("entered").textContent = s.entered + (s.entered === 1 ? " person" : " people") + " entered so far";
+    var empty = s.empty_for_s !== null;
+    $("emptyFor").hidden = $("emptyBar").hidden = !empty;
+    if (empty) {
+      var left = s.empty_alert_s - s.empty_for_s;
+      $("emptyFor").textContent = "Empty for " + s.empty_for_s + " s" +
+        (left > 0 ? " · alert in " + left + " s" : " · alert sent");
+      $("emptyFill").style.width = Math.min(100, 100 * s.empty_for_s / s.empty_alert_s) + "%";
+    }
+  }
+
+  $("fix").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var n = parseInt($("fixN").value, 10), m = $("fixMsg");
+    api("reset", { count: n }).then(function () {
+      m.className = "msg ok"; m.textContent = "Count set to " + n; $("fixN").value = ""; poll();
+    }).catch(function (err) { m.className = "msg err"; m.textContent = err.message; });
+  });
+
+  // ---------- alerts ----------
+  function renderAlerts(s) {
+    var box = $("alerts"), html = "";
+    s.alerts.slice().reverse().forEach(function (a) {
+      var key = a.t + a.text;
+      if (dismissed[key] || s.now - a.t > 600) return;   // show for 10 minutes
+      html += '<div class="alert">' + ICON_ALERT + '<p>' + esc(a.text) +
+        '<small>' + hhmmss(a.t) + '</small></p><button aria-label="Dismiss" data-k="' + esc(key) + '">×</button></div>';
+    });
+    box.innerHTML = html;
+  }
+  $("alerts").addEventListener("click", function (e) {
+    var k = e.target.getAttribute && e.target.getAttribute("data-k");
+    if (k) { dismissed[k] = 1; if (last) renderAlerts(last); }
+  });
+
+  // ---------- current chart (single series, 2 px line, crosshair + tooltip) ----------
+  var PAD = { l: 44, r: 8, t: 8, b: 22 }, geo = null;
+
+  function niceMax(v) {
+    if (v <= 0) return 10;
+    var p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p;
+  }
+
+  function renderChart(s) {
+    var svg = $("svg"), h = s.history;
+    var W = svg.clientWidth || 500, H = 170;
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    if (h.length < 2) { svg.innerHTML = ""; geo = null; return; }
+    var t1 = s.now, t0 = t1 - 120;
+    var ymax = niceMax(Math.max.apply(null, h.map(function (p) { return p[1]; })) * 1.1);
+    var x = function (t) { return PAD.l + (W - PAD.l - PAD.r) * (t - t0) / (t1 - t0); };
+    var y = function (v) { return PAD.t + (H - PAD.t - PAD.b) * (1 - v / ymax); };
+    var g = "";
+    for (var i = 0; i <= 4; i++) {
+      var v = ymax * i / 4, yy = y(v).toFixed(1);
+      g += '<line x1="' + PAD.l + '" x2="' + (W - PAD.r) + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--grid)" stroke-width="1"/>';
+      g += '<text x="' + (PAD.l - 6) + '" y="' + yy + '" dy="0.32em" text-anchor="end">' + (ymax >= 1000 ? (v / 1000).toFixed(1) + "A" : Math.round(v)) + '</text>';
+    }
+    [[t0, "−2 min"], [t0 + 60, "−1 min"], [t1, "now"]].forEach(function (k, j) {
+      g += '<text x="' + x(k[0]).toFixed(1) + '" y="' + (H - 4) + '" text-anchor="' + ["start", "middle", "end"][j] + '">' + k[1] + '</text>';
+    });
+    var pts = h.filter(function (p) { return p[0] >= t0; });
+    var d = pts.map(function (p, k) { return (k ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1); }).join("");
+    g += '<path d="' + d + '" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+    g += '<g id="hover" visibility="hidden"><line id="hx" y1="' + PAD.t + '" y2="' + (H - PAD.b) + '" stroke="var(--muted)" stroke-width="1" stroke-dasharray="3 3"/>' +
+         '<circle id="hc" r="4.5" fill="var(--accent)" stroke="var(--card)" stroke-width="2"/></g>';
+    svg.innerHTML = g;
+    geo = { pts: pts, x: x, y: y, W: W };
+    if (hoverX !== null) showHover(hoverX);
+  }
+
+  var hoverX = null;
+  function showHover(px) {
+    if (!geo) return;
+    var best = null, bd = 1e9;
+    geo.pts.forEach(function (p) { var dd = Math.abs(geo.x(p[0]) - px); if (dd < bd) { bd = dd; best = p; } });
+    if (!best) return;
+    var cx = geo.x(best[0]), cy = geo.y(best[1]);
+    $("hx").setAttribute("x1", cx); $("hx").setAttribute("x2", cx);
+    $("hc").setAttribute("cx", cx); $("hc").setAttribute("cy", cy);
+    $("hover").setAttribute("visibility", "visible");
+    var tip = $("tip"), scale = $("svg").clientWidth / geo.W;
+    tip.innerHTML = "<b>" + fmtMa(best[1]) + "</b><small>" + hhmmss(best[0]) + "</small>";
+    tip.hidden = false;
+    var left = Math.max(50, Math.min($("svg").clientWidth - 50, cx * scale));
+    tip.style.left = left + "px"; tip.style.top = (cy * scale) + "px";
+  }
+  function hideHover() { hoverX = null; $("tip").hidden = true; var hv = $("hover"); if (hv) hv.setAttribute("visibility", "hidden"); }
+  $("chart").addEventListener("pointermove", function (e) {
+    if (!geo) return;
+    var r = $("svg").getBoundingClientRect();
+    hoverX = (e.clientX - r.left) * geo.W / r.width;
+    showHover(hoverX);
+  });
+  $("chart").addEventListener("pointerleave", hideHover);
+
+  function renderCurrent(s) {
+    $("curWait").hidden = s.calibrated;
+    $("curBody").hidden = !s.calibrated;
+    if (!s.calibrated || s.current_ma === null) return;
+    $("ma").textContent = fmtMa(s.current_ma);
+    $("volts").textContent = s.voltage_v.toFixed(3) + " V across the sense resistor";
+    renderChart(s);
+    var rows = "";
+    s.history.slice(-20).reverse().forEach(function (p) { rows += "<tr><td>" + hhmmss(p[0]) + "</td><td>" + p[1].toFixed(1) + "</td></tr>"; });
+    $("rows").innerHTML = rows;
+  }
+
+  // ---------- polling ----------
+  function poll() {
+    return api("status?t=" + Math.floor(Date.now() / 1000)).then(function (s) {
+      last = s; failCount = 0;
+      $("dot").className = "dot on"; $("live").textContent = "Live";
+      renderRoom(s); renderAlerts(s); renderCurrent(s);
+      $("foot").textContent = s.clock_synced ? "Times shown in your local time" : "Pico clock not set yet";
+    }).catch(function () {
+      if (++failCount >= 2) { $("dot").className = "dot"; $("live").textContent = "Offline"; }
+    });
+  }
+  poll();
+  setInterval(poll, 1500);
+  window.addEventListener("resize", function () { if (last) renderChart(last); });
+})();
+</script>
+</body>
+</html>

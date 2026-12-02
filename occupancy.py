@@ -7,7 +7,9 @@ Use it from a bigger program:
     occupancy.start(pin_a=14, pin_b=15)
     ...
     occupancy.get_count()      # people currently in the room
+    occupancy.get_entered()    # total people who entered
     occupancy.is_occupied()    # True if count > 0
+    occupancy.check_empty_alert(time.ticks_ms())  # True once after 30 s empty
     occupancy.stop()
 
 Sensor A = outside side of the door, Sensor B = inside side.
@@ -23,14 +25,15 @@ program is free to do other work. Names starting with _ are internal.
 import time
 import machine
 from machine import Pin, Timer
+import config
 
-# ================= settings (change before calling start() if needed) =================
-WINDOW_SECONDS = 0.6  # max gap between the two triggers, in seconds
-WINDOW_MS = int(WINDOW_SECONDS * 1000)
-                      # Use ~1000+ in the simulator (clicking two buttons by hand is slow)
-                      # and raise it if slow walkers get ignored
-CLEAR_MS = 100        # both beams must stay clear this long before re-arming
-TICK_MS = 5           # timer tick period
+# ================= settings (edit them in config.py) =================
+WINDOW_MS = config.WINDOW_MS  # max gap between the two triggers.
+                              # Use ~1000+ in the simulator (clicking two buttons by hand
+                              # is slow) and raise it if slow walkers get ignored
+CLEAR_MS = config.CLEAR_MS    # both beams must stay clear this long before re-arming
+TICK_MS = config.OCC_TICK_MS  # timer tick period
+EMPTY_ALERT_MS = config.EMPTY_ALERT_MS
 
 # ================= state (internal) =================
 _irA = None
@@ -41,6 +44,9 @@ _on_change = None
 _verbose = False
 
 _pop = 0
+_entered = 0              # total people who entered since start()
+_empty_since = None       # when the room was first seen empty (for the alert)
+_alert_done = False       # the empty alert already fired for this empty period
 _trigger_time = {"A": None, "B": None}   # ticks_ms of first falling edge, or None
 _waiting_clear = False    # True after a count, until the doorway is empty again
 _clear_since = None       # when both beams were first seen clear
@@ -72,7 +78,7 @@ def _read_triggers():
 
 def _check_direction(a, b):
     """2. Both timestamps present: decide who came first and update the count."""
-    global _pop
+    global _pop, _entered
     gap = time.ticks_diff(b, a)          # >0: A first, <0: B first
     if abs(gap) > WINDOW_MS or gap == 0:
         if _verbose:
@@ -80,6 +86,7 @@ def _check_direction(a, b):
         return
     if gap > 0:
         _pop += 1
+        _entered += 1
         if _verbose:
             print("ENTER")
     else:
@@ -159,7 +166,8 @@ def _tick(timer):
 
 
 # ================= public API =================
-def start(pin_a=14, pin_b=15, led_pin=None, on_change=None, verbose=False):
+def start(pin_a=config.PIN_A, pin_b=config.PIN_B, led_pin=None, on_change=None,
+          verbose=False):
     """
     Start counting in the background.
       pin_a, pin_b : GPIO numbers of sensor A (outside) and B (inside)
@@ -170,7 +178,7 @@ def start(pin_a=14, pin_b=15, led_pin=None, on_change=None, verbose=False):
       verbose      : print ENTER / LEAVE / count messages
     """
     global _irA, _irB, _led, _timer, _on_change, _verbose
-    global _pop, _waiting_clear, _clear_since
+    global _pop, _entered, _waiting_clear, _clear_since, _empty_since, _alert_done
 
     if _timer is not None:
         stop()
@@ -180,6 +188,9 @@ def start(pin_a=14, pin_b=15, led_pin=None, on_change=None, verbose=False):
     _led = Pin(led_pin, Pin.OUT) if led_pin is not None else None
 
     _pop = 0
+    _entered = 0
+    _empty_since = None
+    _alert_done = False
     _waiting_clear = False
     _clear_since = None
     _clear_triggers()
@@ -214,8 +225,34 @@ def get_count():
     return _pop
 
 
+def get_entered():
+    """Total people who entered since start()."""
+    return _entered
+
+
 def is_occupied():
     return _pop > 0
+
+
+def check_empty_alert(now):
+    """
+    Call this regularly from the main loop. Returns True ONCE when the room has
+    been empty for EMPTY_ALERT_MS. It re-arms after someone enters again.
+    The room counts as empty at start-up too.
+    """
+    global _empty_since, _alert_done
+    if _pop > 0:
+        _empty_since = None
+        _alert_done = False
+        return False
+    if _alert_done:
+        return False
+    if _empty_since is None:
+        _empty_since = now
+    if time.ticks_diff(now, _empty_since) >= EMPTY_ALERT_MS:
+        _alert_done = True
+        return True
+    return False
 
 
 def reset(count=0):
